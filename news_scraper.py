@@ -14,6 +14,9 @@ from datasketch import MinHash, MinHashLSH
 from concurrent.futures import ThreadPoolExecutor
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
+print(f"--> PyTorch is running on: {device.upper()}")
+if device == "cuda":
+    print(f"--> GPU: {torch.cuda.get_device_name(0)}")
 
 model_name = "cahya/gpt2-small-indonesian-522M"
 tokenizer = GPT2Tokenizer.from_pretrained(model_name)
@@ -29,8 +32,9 @@ hades = {
 
 # awal 2026 - sekarang
 WIB = timezone(timedelta(hours=7))
-start_date = datetime(2026, 1, 1, tzinfo=WIB)
-end_date = datetime.now(WIB)
+today_midnight = datetime.now(WIB).replace(hour=0, minute=0, second=0, microsecond=0)
+start_date = today_midnight - timedelta(days=1)
+end_date = today_midnight
 
 # Daftar URL dan Kategori yang ingin di scrape
 laman_detik = [
@@ -48,6 +52,7 @@ laman_cnn = [
     ("teknologi", "https://www.cnnindonesia.com/teknologi/indeks/8?page={page}"),
     ("olahraga", "https://www.cnnindonesia.com/olahraga/indeks/7?page={page}")
 ]
+
 laman_tribun = [
     ("nasional", "https://www.tribunnews.com/index-news/nasional?page={page}"),
     ("internasional", "https://www.tribunnews.com/index-news/internasional?page={page}"),
@@ -62,6 +67,7 @@ month = {
     "Mei": "May", "Jun": "Jun", "Jul": "Jul", "Agu": "Aug", "Agt": "Aug",
     "Sep": "Sep", "Okt": "Oct", "Nov": "Nov", "Des": "Dec",
     "Januari": "Jan", "Februari": "Feb", "Maret": "Mar", "April": "Apr",
+    "Juni": "Jun", "Juli": "Jul",
     "Agustus": "Aug", "September": "Sep", "Oktober": "Oct", "November": "Nov", "Desember": "Dec"
 }
 
@@ -69,6 +75,10 @@ day = {
     "Senin": "Mon", "Selasa": "Tue", "Rabu": "Wed", "Kamis": "Thu",
     "Jumat": "Fri", "Sabtu": "Sat", "Minggu": "Sun"
 }
+
+# Ganti per kata utuh, nama terpanjang dulu ("Desember" sebelum "Des")
+month_pattern = re.compile(r"\b(" + "|".join(sorted(month, key=len, reverse=True)) + r")\b")
+day_pattern = re.compile(r"\b(" + "|".join(sorted(day, key=len, reverse=True)) + r")\b")
 
 # Inisialisasi MinHash LSH
 num_perm = 128
@@ -138,10 +148,8 @@ def parse_date(date_str):
             pass
 
     # Case 2: "Hari, x bulan tahun 00:00"
-    for indo, eng in month.items():
-        date_str = date_str.replace(indo, eng)
-    for indo, eng in day.items():
-        date_str = date_str.replace(indo, eng)
+    date_str = month_pattern.sub(lambda m: month[m.group(1)], date_str)
+    date_str = day_pattern.sub(lambda m: day[m.group(1)], date_str)
 
     for fmt in ["%a, %d %b %Y %H:%M", "%d %b %Y %H:%M", "%a, %d %b %Y %H:%M:%S", "%d %b %Y %H:%M:%S"]:
         try:
@@ -285,6 +293,12 @@ def scrape_article(laman, max_page):
                         )
                         date_str = date_tag.get_text(strip=True) if date_tag else ""
 
+                        # Detik inet: tanggal ada di atribut i-info ('<span title="Selasa, 22 Des 2026 17:51 WIB">')
+                        if not date_str and x.has_attr("i-info"):
+                            info_span = bs(x["i-info"], "lxml").find("span", title=True)
+                            if info_span:
+                                date_str = info_span["title"]
+
                         # Parse Date(From "Kamis, 10 Sep 2026 19:00" ke DateTime)
                         parsed_dt = parse_date(date_str)
                         if not parsed_dt:
@@ -297,7 +311,7 @@ def scrape_article(laman, max_page):
                             stop_category = True
                             break
 
-                        if parsed_dt > end_date:
+                        if parsed_dt >= end_date:
                             continue
 
                         candidate_items.append({
@@ -465,7 +479,7 @@ def scrape_article(laman, max_page):
     print(f"\nFinished scraping! Saved total {total_articles} articles to articles.jsonl")
 
 def main():
-    scrape_article(laman_detik + laman_cnn + laman_tribun, 20)
+    scrape_article(laman_detik + laman_cnn + laman_tribun, 5)
 
 if __name__ == "__main__":
     main()
